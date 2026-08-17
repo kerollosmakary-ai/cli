@@ -245,8 +245,9 @@ pub async fn fetch_discovery_document(
 
     // Write to cache
     if let Err(e) = std::fs::write(&cache_file, &body) {
-        // Non-fatal: just warn via stderr-safe approach
-        let _ = e;
+        // Non-fatal: log so a read-only/full cache dir surfaces instead of
+        // silently forcing a network refetch on every invocation.
+        tracing::warn!(error = %e, cache_file = %cache_file.display(), "Failed to write discovery cache");
     }
 
     let doc: RestDescription = serde_json::from_str(&body)?;
