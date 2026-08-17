@@ -70,8 +70,16 @@ async fn run() -> Result<(), GwsError> {
         ));
     }
 
-    // Find the first non-flag arg (skip --api-version and its value)
+    // Single pass over argv: extract the first non-flag arg (the service or
+    // subcommand name), any --api-version override, and the args to forward to
+    // the dynamic clap subcommand (argv[0] + everything except the service name
+    // and --api-version). This replaces what used to be three separate full
+    // scans of `args` (first_arg extraction, parse_service_and_version, and
+    // filter_args_for_subcommand).
     let mut first_arg: Option<String> = None;
+    let mut api_version_override: Option<String> = None;
+    let mut sub_args: Vec<String> = vec!["gws".to_string()];
+    let mut service_skipped = false;
     {
         let mut skip_next = false;
         for a in args.iter().skip(1) {
@@ -83,13 +91,22 @@ async fn run() -> Result<(), GwsError> {
                 skip_next = true;
                 continue;
             }
-            if a.starts_with("--api-version=") {
+            if let Some(v) = a.strip_prefix("--api-version=") {
+                api_version_override = Some(v.to_string());
                 continue;
             }
-            if !a.starts_with("--") || a.as_str() == "--help" || a.as_str() == "--version" {
+            if first_arg.is_none()
+                && (!a.starts_with("--") || a.as_str() == "--help" || a.as_str() == "--version")
+            {
                 first_arg = Some(a.clone());
-                break;
             }
+            // Skip the first occurrence of the service name itself when forwarding
+            // to the dynamic subcommand (it is the argv[1] service token).
+            if !service_skipped && first_arg.as_deref() == Some(a.as_str()) && !a.starts_with("--") {
+                service_skipped = true;
+                continue;
+            }
+            sub_args.push(a.clone());
         }
     }
     let first_arg = first_arg.ok_or_else(|| {
@@ -138,8 +155,9 @@ async fn run() -> Result<(), GwsError> {
         return auth_commands::handle_auth_command(&auth_args).await;
     }
 
-    // Parse service name and optional version override
-    let (api_name, version) = parse_service_and_version(&args, &first_arg)?;
+    // Parse service name; reuse the --api-version override extracted above
+    // (avoids re-scanning argv).
+    let (api_name, version) = parse_service_and_version(&first_arg, api_version_override.as_deref())?;
 
     // For synthetic services (no Discovery doc), use an empty RestDescription
     let doc = if api_name == "workflow" {
@@ -158,10 +176,7 @@ async fn run() -> Result<(), GwsError> {
     // Build the dynamic command tree (all commands shown regardless of auth state)
     let cli = commands::build_cli(&doc);
 
-    // Re-parse args (skip argv[0] which is the binary, and argv[1] which is the service name)
-    // Filter out --api-version and its value
-    // Prepend "gws" as the program name since try_get_matches_from expects argv[0]
-    let sub_args = filter_args_for_subcommand(&args, &first_arg);
+    // sub_args was built in the single argv pass above; no re-scan needed.
 
     let matches = cli.try_get_matches_from(&sub_args).map_err(|e| {
         // If it's a help or version display, print it and exit cleanly
@@ -319,18 +334,11 @@ fn parse_pagination_config(matches: &clap::ArgMatches) -> executor::PaginationCo
 }
 
 pub fn parse_service_and_version(
-    args: &[String],
     first_arg: &str,
+    version_override: Option<&str>,
 ) -> Result<(String, String), GwsError> {
     let mut service_arg = first_arg;
-    let mut version_override: Option<String> = None;
-
-    // Check for --api-version flag anywhere in args
-    for i in 0..args.len() {
-        if args[i] == "--api-version" && i + 1 < args.len() {
-            version_override = Some(args[i + 1].clone());
-        }
-    }
+    let mut version_override = version_override.map(|s| s.to_string());
 
     // Support "service:version" syntax on the service arg itself
     if let Some((svc, ver)) = service_arg.split_once(':') {

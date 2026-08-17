@@ -78,6 +78,13 @@ keyring = { version = "3.6.3", features = ["windows-native"] }
 keyring = "3.6.3"
 
 
+# Optimized release profile for local/dev builds.
+# cargo-dist builds use [profile.dist] below, which inherits this.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
 # The profile that 'cargo dist' will build with
 [profile.dist]
 inherits = "release"

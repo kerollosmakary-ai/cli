@@ -432,12 +432,12 @@ pub async fn execute_method(
         return Ok(None);
     }
 
+    let client = crate::client::build_client()?;
     let mut page_token: Option<String> = None;
     let mut pages_fetched: u32 = 0;
     let mut captured_values = Vec::new();
 
     loop {
-        let client = crate::client::build_client()?;
         let request = build_http_request(
             &client,
             method,
